@@ -1,3 +1,4 @@
+import os
 import time
 import selenium
 from selenium import webdriver
@@ -5,10 +6,18 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
+from dotenv import load_dotenv
 
-# Replace with your Naukri credentials
-USERNAME = 'krshubham.cse@gmail.com'
-PASSWORD = 'Shusami@22'
+# Load environment variables from .env file
+load_dotenv()
+
+# Get credentials from environment variables
+USERNAME = os.getenv('NAUKRI_EMAIL')
+PASSWORD = os.getenv('NAUKRI_PASSWORD')
+
+# Validate that credentials are provided
+if not USERNAME or not PASSWORD:
+    raise ValueError("Please set NAUKRI_EMAIL and NAUKRI_PASSWORD in your .env file")
 
 # Set up Chrome WebDriver (make sure chromedriver.exe is in your PATH)
 driver = webdriver.Chrome()
@@ -31,28 +40,10 @@ time.sleep(5)
 
 # Search for jobs (customize your search)
 driver.get('https://www.naukri.com/jobs')
-time.sleep(7)  # Increased wait time for page load
+time.sleep(7)
 # Fill keyword field
-# keywords = [
-#     'Java', 'Spring Boot', 'Microservices', 'Kafka', 'DSA', 'Rest', 'Redis', 'SQL', 'NoSQL', 'Hibernate',
-#     'Spring Security', 'Spring MVC', 'MySQL', 'JUnit', 'Docker', 'Kubernates', 'OOPS', 'Gradle', 'Spring', 'GIT',
-#     'J2EE', 'HTML', 'CSS', 'AWS', 'Swagger'
-# ]
-# search_input = driver.find_element(By.XPATH, '//input[contains(@placeholder, "keyword")]')
-# search_input.send_keys(', '.join(keywords))
-
-# # Fill experience dropdown (assume select element with experience)
-# try:
-#     exp_dropdown = driver.find_element(By.XPATH, '//select[contains(@placeholder, "experience")]')
-#     exp_dropdown.click()
-#     exp_option = driver.find_element(By.XPATH, '//option[contains(text(), "3")]')
-#     exp_option.click()
-# except Exception:
-#     pass  # If dropdown not found, skip
-
 
 # Click the search placeholder to open the input options
-
 search_placeholder = driver.find_element(By.CLASS_NAME, 'nI-gNb-sb__placeholder')
 driver.execute_script("arguments[0].click();", search_placeholder)
 time.sleep(1)
@@ -69,23 +60,6 @@ search_input = driver.find_element(By.XPATH, '//input[@placeholder="Enter keywor
 # Input all keywords at once in the format: 'keyword1, keyword2, keyword3'
 search_input.clear()
 search_input.send_keys(', '.join(keywords) + ', ')
-
-# # Select each keyword from dropdown options
-# for kw in keywords:
-#     search_input.send_keys(kw)
-#     time.sleep(1)
-#     try:
-#         # Wait for dropdown option with matching title and click it
-#         kw_option = WebDriverWait(driver, 5).until(
-#             EC.element_to_be_clickable((By.XPATH, f"//div[contains(@class, 'opt') and @title='{kw}']"))
-#         )
-#         kw_option.click()
-#         time.sleep(1)
-#     except Exception as e:
-#         print(f"Could not select keyword '{kw}': {e}")
-
-
-# Fill experience field using JavaScript and verify
 
 # Select experience from dropdown using Selenium
 try:
