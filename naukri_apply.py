@@ -1,12 +1,15 @@
 import os
 import time
+import re
 import selenium
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from dotenv import load_dotenv
+from urllib3.util import wait_for_write
 
 # Load environment variables from .env file
 load_dotenv()
@@ -14,6 +17,48 @@ load_dotenv()
 # Get credentials from environment variables
 USERNAME = os.getenv('NAUKRI_EMAIL')
 PASSWORD = os.getenv('NAUKRI_PASSWORD')
+
+# Load answer map values from environment variables
+def load_answer_map():
+    """Load all answer map values from environment variables."""
+    return {
+        "ctc": os.getenv('ANSWER_CTC'),
+        "location": os.getenv('ANSWER_LOCATION'),
+        "current ctc": os.getenv('ANSWER_CURRENT_CTC'),
+        "expected ctc": os.getenv('ANSWER_EXPECTED_CTC'),
+        "current salary": os.getenv('ANSWER_CURRENT_SALARY'),
+        "salary expectations": os.getenv('ANSWER_SALARY_EXPECTATIONS'),
+        "currently serving notice period": os.getenv('ANSWER_CURRENTLY_SERVING_NOTICE_PERIOD'),
+        "notice period": os.getenv('ANSWER_NOTICE_PERIOD'),
+        "are you currently working": os.getenv('ANSWER_ARE_YOU_CURRENTLY_WORKING'),
+        "experience": os.getenv('ANSWER_EXPERIENCE'),
+        "current company": os.getenv('ANSWER_CURRENT_COMPANY'),
+        "current role": os.getenv('ANSWER_CURRENT_ROLE'),
+        "highest qualification": os.getenv('ANSWER_HIGHEST_QUALIFICATION'),
+        "current location": os.getenv('ANSWER_CURRENT_LOCATION'),
+        "willing to relocate": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
+        "skills": os.getenv('ANSWER_SKILLS'),
+        "availability": os.getenv('ANSWER_AVAILABILITY'),
+        "expected salary": os.getenv('ANSWER_EXPECTED_SALARY'),
+        "country code": os.getenv('ANSWER_COUNTRY_CODE'),
+        "Have you been employed by": os.getenv('ANSWER_HAVE_YOU_BEEN_EMPLOYED_BY'),
+        "If Yes, Employee ID": os.getenv('ANSWER_IF_YES_EMPLOYEE_ID'),
+        "visa type": os.getenv('ANSWER_VISA_TYPE'),
+        "legally authorized": os.getenv('ANSWER_LEGALLY_AUTHORIZED'),
+        "require sponsorship": os.getenv('ANSWER_REQUIRE_SPONSORSHIP'),
+        "date of birth": os.getenv('ANSWER_DATE_OF_BIRTH'),
+        "a career break": os.getenv('ANSWER_A_CAREER_BREAK'),
+        "date of joining": os.getenv('ANSWER_DATE_OF_JOINING'),
+        "consent": os.getenv('ANSWER_CONSENT'),
+        "linkedin": os.getenv('ANSWER_LINKEDIN'),
+        "github": os.getenv('ANSWER_GITHUB'),
+        "acknowledge": os.getenv('ANSWER_ACKNOWLEDGE'),
+        "visa sponsorship": os.getenv('ANSWER_VISA_SPONSORSHIP'),
+        "Saluation": os.getenv('ANSWER_SALUTATION'),
+        "Name": os.getenv('ANSWER_NAME'),
+        "Email": os.getenv('ANSWER_EMAIL'),
+        "Phone": os.getenv('ANSWER_PHONE')
+    }
 
 # Validate that credentials are provided
 if not USERNAME or not PASSWORD:
@@ -55,6 +100,7 @@ keywords = [
     'Spring Security', 'Spring mvc', 'MySQL', 'JUnit', 'Docker', 'Kubernates', 'OOPS', 'Gradle', 'Spring', 'GIT',
     'J2Ee', 'HTML', 'CSS', 'AWS', 'Swagger'
 ]
+# keywords = ['Spring Boot']
 search_input = driver.find_element(By.XPATH, '//input[@placeholder="Enter keyword / designation / companies"]')
 
 # Input all keywords at once in the format: 'keyword1, keyword2, keyword3'
@@ -86,8 +132,211 @@ search_icon = driver.find_element(By.CLASS_NAME, 'ni-gnb-icn-search')
 driver.execute_script("arguments[0].click();", search_icon)
 time.sleep(7)
 
-# Find job results and apply to all jobs
+def perform_action(driver, answer: str):
+    try:
+        radio_containers = driver.find_elements(By.CSS_SELECTOR, "div.singleselect-radiobutton")
+        if radio_containers:
+            print(f"Found {len(radio_containers)} radio containers")
+            label_xpath = f"//div[contains(@class, 'ssrc__radio-btn-container')]//label[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{answer.lower()}')]"
+            labels = driver.find_elements(By.XPATH, label_xpath)
+            if labels:
+                try:
+                    label_for = labels[0].get_attribute('for')
+                    if label_for:
+                        # Find the input with the matching id
+                        radio_input = driver.find_element(By.ID, label_for)
+                        driver.execute_script("arguments[0].click();", radio_input)
+                        print(f"Selected radio option: {answer}")
+                        return True
+                except Exception as e:
+                    print(f"Error interacting with radio button: {str(e)}")
 
+        multiselect_containers = driver.find_elements(By.CSS_SELECTOR, "div.multiselectcheckboxes")
+        if multiselect_containers:
+            print(f"Found {len(multiselect_containers)} multi-select containers")
+            # Find all checkboxes and their labels
+            checkboxes = driver.find_elements(By.CSS_SELECTOR, "div.multiselectcheckboxes input[type='checkbox']")
+            labels = driver.find_elements(By.CSS_SELECTOR, "div.multiselectcheckboxes label")
+
+            # Find the checkbox that matches our answer
+            for i, label in enumerate(labels):
+                if answer.lower() in label.text.lower():
+                    try:
+                        # Try to click the checkbox directly
+                        checkbox = checkboxes[i]
+                        if not checkbox.is_selected():
+                            driver.execute_script("arguments[0].click();", checkbox)
+                            print(f"Selected checkbox: {label.text}")
+                        else:
+                            print(f"Checkbox already selected: {label.text}")
+                        return True
+                    except Exception as e:
+                        print(f"Error clicking checkbox: {e}")
+                        # Fallback: Click the label if checkbox click fails
+                        try:
+                            driver.execute_script("arguments[0].click();", label)
+                            print(f"Clicked label for checkbox: {label.text}")
+                            return True
+                        except Exception as e2:
+                            print(f"Error clicking checkbox label: {e2}")
+                            return False
+
+        # Handle date of birth fields (day, month, year inputs)
+        dob_day_inputs = driver.find_elements(By.CSS_SELECTOR, "input.dob__input.day, input[id*='dobInputDay'], input[name='day'][class*='dob']")
+        dob_month_inputs = driver.find_elements(By.CSS_SELECTOR, "input.dob__input.month, input[id*='dobInputMonth'], input[name='month'][class*='dob']")
+        dob_year_inputs = driver.find_elements(By.CSS_SELECTOR, "input.dob__input.year, input[id*='dobInputYear'], input[name='year'][class*='dob']")
+        
+        if dob_day_inputs or dob_month_inputs or dob_year_inputs:
+            print("Found date of birth input fields")
+            try:
+                # Parse the date string (format: DD/MM/YYYY or DD-MM-YYYY)
+                date_parts = re.split(r'[/-]', answer.strip())
+                if len(date_parts) == 3:
+                    day = date_parts[0].strip().zfill(2)  # Ensure 2 digits
+                    month = date_parts[1].strip().zfill(2)  # Ensure 2 digits
+                    year = date_parts[2].strip()
+                    
+                    # Fill day field
+                    if dob_day_inputs:
+                        day_input = dob_day_inputs[0]
+                        driver.execute_script("arguments[0].value = '';", day_input)  # Clear using JS
+                        day_input.clear()
+                        day_input.send_keys(day)
+                        print(f"Entered day: {day}")
+                    
+                    # Fill month field
+                    if dob_month_inputs:
+                        month_input = dob_month_inputs[0]
+                        driver.execute_script("arguments[0].value = '';", month_input)  # Clear using JS
+                        month_input.clear()
+                        month_input.send_keys(month)
+                        print(f"Entered month: {month}")
+                    
+                    # Fill year field
+                    if dob_year_inputs:
+                        year_input = dob_year_inputs[0]
+                        driver.execute_script("arguments[0].value = '';", year_input)  # Clear using JS
+                        year_input.clear()
+                        year_input.send_keys(year)
+                        print(f"Entered year: {year}")
+                    
+                    return True
+                else:
+                    print(f"Invalid date format: {answer}. Expected format: DD/MM/YYYY or DD-MM-YYYY")
+            except Exception as e:
+                print(f"Error filling date of birth fields: {e}")
+                import traceback
+                traceback.print_exc()
+
+        text_inputs = driver.find_elements(By.CSS_SELECTOR, "div.text-input")
+        if text_inputs:
+            print(f"Found {len(text_inputs)} text input fields")
+            for text_input in text_inputs:
+                try:
+                    # Try to find the input element inside the text-input container
+                    input_field = text_input.find_element(By.CSS_SELECTOR, "input[type='text'], textarea, [contenteditable='true']")
+                    input_field.clear()
+                    input_field.send_keys(answer)
+                    print(f"Entered text in input field: {answer}")
+                    return True
+                except Exception as e:
+                    print(f"Error interacting with text input: {e}")
+                    continue
+
+        # Rest of your existing code for other input types...
+        input_containers = driver.find_elements(By.CSS_SELECTOR, "div[class*='multi'], div[class*='text'], div[class*='input']")
+        for container in input_containers:
+            try:
+                class_name = container.get_attribute('class').lower()
+
+                # Handle checkboxes (multi-select)
+                if 'multi' in class_name:
+                    options = container.find_elements(By.CSS_SELECTOR, "label, span")
+                    for opt in options:
+                        if answer.lower() in opt.text.lower():
+                            opt.click()
+                            print(f"Checked option: {answer}")
+                            return True
+
+                # Handle text input
+                elif any(x in class_name for x in ['text', 'input']):
+                    input_field = container.find_elements(By.CSS_SELECTOR, "input[type='text'], div[contenteditable='true']")
+                    if input_field:
+                        input_field[0].clear()
+                        input_field[0].send_keys(answer)
+                        print(f"Entered text: {answer}")
+                        return True
+
+            except Exception as e:
+                print(f"Error processing input container: {str(e)}")
+                continue
+
+        print(f"Could not find suitable input for answer: {answer}")
+        return False
+
+    except Exception as e:
+        print(f"Error in perform_action: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return False
+
+def check_apply_success(driver):
+    """Check if the job application was successful by looking for success indicators."""
+    try:
+        # Check URL for success indicators
+        current_url = driver.current_url.lower()
+        if "saveapply" in current_url or "applymode" in current_url:
+            return True
+        
+        # Check page title
+        page_title = driver.title.lower()
+        if "apply confirmation" in page_title or "applied" in page_title:
+            return True
+        
+        # Check for success message in the page
+        success_indicators = [
+            "applied to",
+            "application submitted",
+            "successfully applied",
+            "applied successfully"
+        ]
+        
+        page_text = driver.page_source.lower()
+        for indicator in success_indicators:
+            if indicator in page_text:
+                # Look for the actual success element
+                try:
+                    success_elements = driver.find_elements(By.XPATH, 
+                        f"//*[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{indicator}')]")
+                    if success_elements:
+                        return True
+                except:
+                    pass
+        
+        return False
+    except Exception as e:
+        print(f"Error checking apply success: {e}")
+        return False
+
+def retrieve_answer(message_text: str):
+    message_text = message_text.lower()
+    answer_map = load_answer_map()
+
+    for key in answer_map:
+        if key in message_text:
+            return answer_map[key]
+
+    print(f"No predefined answer for: {message_text}")
+
+    user_input = input("Please enter your answer (or press Enter to skip): ").strip()
+    if user_input:
+        answer_map[message_text] = user_input
+        print(f"Added new answer for question: {message_text}")
+        return user_input
+
+    return "Not specified"
+
+# Find job results and apply to all jobs
 while True:
     jobs = driver.find_elements(By.XPATH, "//a[contains(@href, '/job-listings-')]")
     if jobs:
@@ -103,7 +352,6 @@ while True:
             try:
                 exp_span = driver.find_element(By.XPATH, "//div[contains(@class, 'exp')]/span")
                 exp_text = exp_span.text.strip()
-                import re
                 match = re.search(r'(\d+)\s*-\s*(\d+)', exp_text)
                 if match:
                     min_exp = int(match.group(1))
@@ -136,35 +384,102 @@ while True:
                 apply_btn = driver.find_element(By.XPATH, "//button[contains(text(), 'Apply') or contains(text(), 'Apply Now')]")
                 driver.execute_script("arguments[0].click();", apply_btn)
                 time.sleep(3)  # Wait for confirmation
-                print(f"Applied successfully: {job_url}")
+                print(f"Clicked Apply button for: {job_url}")
             except Exception:
                 print('Apply button not found.')
             
-            # Handle chatbot if it appears
-            try:
-                # Wait for chatbot to appear
-                WebDriverWait(driver, 5).until(
-                    EC.presence_of_element_located((By.CLASS_NAME, 'chatbot_MessageContainer'))
-                )
-                print('Chatbot detected. Handling chatbot questions...')
-                
-                # Answer expected CTC question
-                ctc_input = WebDriverWait(driver, 5).until(
-                    EC.presence_of_element_located((By.ID, 'userInput__jpqjq9vzfInputBox'))
-                )
-                ctc_input.send_keys("15")
-                
-                # Click save button
-                save_btn = WebDriverWait(driver, 5).until(
-                    EC.element_to_be_clickable((By.CSS_SELECTOR, "#sendMsg__jpqjq9vzfInputBox .sendMsg"))
-                )
-                save_btn.click()
-                time.sleep(2)
-                
-                print('Successfully handled chatbot questions')
-                
-            except Exception as e:
-                print(f'No chatbot or error handling chatbot: {e}')
+            # Check if apply was successful before handling chatbot
+            if check_apply_success(driver):
+                print("Apply completed successfully without chatbot")
+            else:
+                # Handle chatbot if it appears
+                def handle_chatbot(driver, max_attempts=20):
+                    """Handle chatbot questions until no more questions or max attempts reached."""
+                    attempt = 0
+                    while attempt < max_attempts:
+                        attempt += 1
+                        try:
+                            chatbotMsgContainer = WebDriverWait(driver, 10).until(
+                                EC.presence_of_element_located((By.CLASS_NAME, "chatbot_MessageContainer"))
+                            )
+
+                            messages = WebDriverWait(chatbotMsgContainer, 5).until(
+                                EC.presence_of_all_elements_located((By.CSS_SELECTOR, "li.botItem.chatbot_ListItem"))
+                            )
+
+                            last_bot_message = None
+                            for msg in reversed(messages):
+                                if "botItem" in msg.get_attribute("class"):
+                                    last_bot_message = msg
+                                    break
+                            
+                            if not last_bot_message:
+                                print("No new bot messages found")
+                                break
+                                
+                            # Get the question text
+                            try:
+                                message_span = last_bot_message.find_element(By.CSS_SELECTOR, "div.msg span")
+                                message_text = message_span.text.strip()
+                                print(f"Chatbot question ({attempt}/{max_attempts}): {message_text}")
+                            except Exception as e:
+                                print(f"Could not extract message text: {e}")
+                                break
+
+                            if "thank you" in message_text.lower():
+                                print("Chatbot conversation completed successfully")
+                                break
+
+                            answer = retrieve_answer(message_text)
+                            if not answer:
+                                print("No answer found for question")
+                                break
+                                
+                            print(f"Attempting to answer: {answer}")
+                            success = perform_action(driver, answer)
+                            
+                            if not success:
+                                print("Failed to answer the question")
+                                break
+
+                            try:
+                                save_btn = WebDriverWait(driver, 5).until(
+                                    EC.element_to_be_clickable((By.CSS_SELECTOR, "div.sendMsg:not(.disabled)"))
+                                )
+                                save_btn.click()
+                                print("Clicked save button")
+                                
+                                # Wait for new messages to appear
+                                try:
+                                    WebDriverWait(driver, 5).until(
+                                        lambda d: len(d.find_elements(By.CSS_SELECTOR, "li.botItem.chatbot_ListItem")) > len(messages)
+                                    )
+                                    time.sleep(1)
+                                except:
+                                    # Check if apply was successful before showing error
+                                    if check_apply_success(driver):
+                                        print("Apply completed successfully - no new messages expected")
+                                        break
+                                    else:
+                                        print("No new messages appeared after answering")
+                                        break
+                                    
+                            except Exception as e:
+                                print(f"Save button not found or not clickable: {e}")
+                                break
+                                
+                        except Exception as e:
+                            print(f"Error in chatbot handling attempt {attempt}: {e}")
+                            break
+                            
+                    print("Finished handling chatbot questions")
+
+                # Call the chatbot handler
+                try:
+                    print('Chatbot detected. Handling chatbot questions...')
+                    handle_chatbot(driver)
+                except Exception as e:
+                    print(f'Error in chatbot handling: {e}')
             
             # Close the tab and switch back
             driver.close()
