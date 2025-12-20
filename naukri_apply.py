@@ -57,7 +57,9 @@ def load_answer_map():
         "Saluation": os.getenv('ANSWER_SALUTATION'),
         "Name": os.getenv('ANSWER_NAME'),
         "Email": os.getenv('ANSWER_EMAIL'),
-        "Phone": os.getenv('ANSWER_PHONE')
+        "Phone": os.getenv('ANSWER_PHONE'),
+        "open to relocating": os.getenv('ANSWER_OPEN_TO_RELOCATING'),
+        "currently located": os.getenv('ANSWER_CURRENTLY_LOCATED')
     }
 
 # Validate that credentials are provided
