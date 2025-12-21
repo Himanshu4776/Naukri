@@ -391,46 +391,63 @@ def handle_chatbot(driver, max_attempts: int = 20, get_user_input: Optional[Call
             except Exception as e:
                 print(f"Could not extract message text: {e}")
                 break
-
+            
             # if "thank you" in message_text.lower():
             #     print("Chatbot conversation completed successfully")
             #     break
 
-            answer = retrieve_answer(message_text, get_user_input)
-            if not answer or answer == "Not specified":
-                print("No answer found for question")
-                break
-                
-            print(f"Attempting to answer: {answer}")
-            success = perform_action(driver, answer)
+            # Check if this is a final "Thank you" message
+            is_final_message = "thank you" in message_text.lower()
             
-            if not success:
-                print("Failed to answer the question")
-                break
+            if not is_final_message:
+                # Process regular question
+                answer = retrieve_answer(message_text, get_user_input)
+                if not answer or answer == "Not specified":
+                    print(f"No answer found for: {message_text}")
+                    break
 
-            try:
-                save_btn = WebDriverWait(driver, 5).until(
-                    EC.element_to_be_clickable((By.CSS_SELECTOR, "div.sendMsg:not(.disabled)"))
-                )
-                save_btn.click()
-                print("Clicked save button")
+                print(f"Attempting to answer: {answer}")
+                success = perform_action(driver, answer)
                 
+                if not success:
+                    print("Failed to answer the question")
+                    break
+
+                # Handle the save button for regular questions
                 try:
-                    WebDriverWait(driver, 5).until(
-                        lambda d: len(d.find_elements(By.CSS_SELECTOR, "li.botItem.chatbot_ListItem")) > len(messages)
+                    save_btn = WebDriverWait(driver, 5).until(
+                        EC.element_to_be_clickable((By.CSS_SELECTOR, "div.sendMsg:not(.disabled)"))
                     )
-                    time.sleep(1)
-                except:
-                    if check_apply_success(driver):
-                        print("Apply completed successfully - no new messages expected")
-                        break
-                    else:
-                        print("No new messages appeared after answering")
-                        break
+                    save_btn.click()
+                    print("Clicked save button")
                     
-            except Exception as e:
-                print(f"Save button not found or not clickable: {e}")
-                break
+                    # Wait for next question or success state
+                    try:
+                        WebDriverWait(driver, 5).until(
+                            lambda d: len(d.find_elements(By.CSS_SELECTOR, "li.botItem.chatbot_ListItem")) > len(messages)
+                        )
+                        time.sleep(1)  # Small delay for UI to update
+                    except:
+                        if check_apply_success(driver):
+                            print("Apply completed successfully - no new messages expected")
+                            break
+                        else:
+                            print("No new messages appeared after answering")
+                            break
+                            
+                except Exception as e:
+                    print(f"Save button not found or not clickable: {e}")
+                    break
+            else:
+                # Handle final "Thank you" message
+                print("Final message detected, checking for success...")
+                time.sleep(3)  # Allow time for any navigation/processing
+                if check_apply_success(driver):
+                    print("Apply completed successfully after final message")
+                    break
+                else:
+                    print("No success state detected after final message")
+                    break
                 
         except Exception as e:
             print(f"Error in chatbot handling attempt {attempt}: {e}")
@@ -630,4 +647,3 @@ class NaukriAutomationService:
             self.driver.quit()
             self.driver = None
         self.is_running = False
-
