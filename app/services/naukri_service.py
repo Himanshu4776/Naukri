@@ -38,7 +38,12 @@ def load_answer_map() -> Dict[str, Optional[str]]:
         "current role": os.getenv('ANSWER_CURRENT_ROLE'),
         "highest qualification": os.getenv('ANSWER_HIGHEST_QUALIFICATION'),
         "current location": os.getenv('ANSWER_CURRENT_LOCATION'),
+        # Group all relocation-related questions together
         "willing to relocate": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
+        "open to relocating": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
+        "open to relocation": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
+        "open to relocate": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
+        "relocation": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
         "skills": os.getenv('ANSWER_SKILLS'),
         "availability": os.getenv('ANSWER_AVAILABILITY'),
         "expected salary": os.getenv('ANSWER_EXPECTED_SALARY'),
@@ -235,17 +240,111 @@ def check_apply_success(driver) -> bool:
         return False
 
 
+def get_question_phrases() -> Dict[str, List[str]]:
+    """
+    Define phrase groups for questions to handle variations.
+    Each key is the canonical form that maps to the environment variable.
+    """
+    return {
+        # Salary and Compensation
+        'ctc': ['cost to company', 'ctc', 'total package', 'annual package'],
+        'current ctc': ['current ctc', 'current salary', 'present ctc', 'present salary', 'current package'],
+        'expected ctc': ['expected ctc', 'expected salary', 'salary expectation', 'expected package', 'salary expectation'],
+        'expected salary': ['expected salary', 'salary expectation', 'salary requirements', 'desired salary'],
+        'salary expectations': ['salary expectations', 'expected salary range', 'salary requirement', 'compensation expectation'],
+        
+        # Employment Details
+        'current company': ['current company', 'present company', 'current employer', 'present employer', 'organization name', 'company name'],
+        'current role': ['current role', 'current position', 'present role', 'present position', 'current designation', 'job title'],
+        'experience': ['years of experience', 'total experience', 'work experience', 'professional experience', 'years in industry'],
+        'are you currently working': ['are you currently working', 'currently employed', 'presently working', 'current employment status'],
+        'currently serving notice period': ['serving notice period', 'currently in notice', 'serving notice', 'notice period running'],
+        'notice period': ['notice period', 'notice duration', 'notice time', 'serving notice of'],
+        'a career break': ['career break', 'employment gap', 'work gap', 'break in career'],
+        'date of joining': ['date of joining', 'joining date', 'when can you join', 'availability to join'],
+        
+        # Personal Information
+        'date of birth': ['date of birth', 'birth date', 'dob', 'birthday', 'when were you born'],
+        'current location': ['current location', 'present location', 'currently located in', 'where do you live', 'your city'],
+        'location': ['preferred location', 'job location', 'work location', 'office location'],
+        'highest qualification': ['highest qualification', 'highest degree', 'education level', 'educational qualification', 'academic qualification'],
+        'visa type': ['visa type', 'work visa', 'work permit', 'visa status', 'work authorization'],
+        'country code': ['country code', 'phone code', 'calling code', 'mobile code'],
+        'phone': ['phone number', 'contact number', 'mobile number', 'phone no', 'mobile no'],
+        'email': ['email address', 'email id', 'e-mail', 'contact email'],
+        'name': ['your name', 'full name', 'first and last name', 'complete name'],
+        
+        # Skills and Qualifications
+        'skills': ['skills', 'technical skills', 'key skills', 'professional skills', 'skill set'],
+        'github': ['github profile', 'github url', 'github username', 'github account'],
+        'linkedin': ['linkedin profile', 'linkedin url', 'linkedin username', 'linkedin account'],
+        
+        # Work Authorization
+        'legally authorized': ['legally authorized', 'work authorization', 'authorized to work', 'work permit'],
+        'require sponsorship': ['require sponsorship', 'need visa sponsorship', 'sponsorship needed', 'need work visa'],
+        'Have you been employed by': ['previously employed by', 'worked with us before', 'former employee', 'previously worked at'],
+        'If Yes, Employee ID': ['employee id', 'staff id', 'employee number', 'company id'],
+        
+        # Relocation
+        'willing to relocate': [
+            'open to relocat', 'willing to relocat', 'relocation', 'relocate',
+            'willing to move', 'ready to relocate', 'can relocate', 'relocation possible'
+        ],
+        
+        # Miscellaneous
+        'consent': ['consent', 'give consent', 'agree to terms', 'accept terms'],
+        'acknowledge': ['acknowledge', 'confirm', 'verify', 'i understand'],
+        'availability': ['availability', 'when available', 'start date', 'joining date']
+    }
+
 def retrieve_answer(message_text: str, get_user_input: Optional[Callable[[str], str]] = None) -> Optional[str]:
     """
-    Retrieve answer from answer map based on message text.
-    If answer not found and get_user_input callback is provided, use it to get user input.
+    Retrieve answer from answer map based on message text using a multi-level matching strategy.
+    
+    Matching priority:
+    1. Exact match of the entire question
+    2. Phrase-based matching for known question variations
+    3. Whole word matching of answer map keys
+    4. Substring matching of answer map keys (fallback)
+    
+    Args:
+        message_text: The question or prompt to find an answer for
+        get_user_input: Optional callback function to get user input if no answer is found
+        
+    Returns:
+        The answer string if found, or None if no answer found and no callback provided
     """
-    message_text_lower = message_text.lower()
+    if not message_text or not isinstance(message_text, str):
+        return None
+        
+    message_text_lower = message_text.lower().strip()
     answer_map = load_answer_map()
-
-    # First check environment variable answers
+    
+    # Normalize the message: remove punctuation and normalize whitespace
+    normalized_message = re.sub(r'[?.,!]', '', message_text_lower)
+    normalized_message = ' '.join(normalized_message.split())
+    
+    # 1. Check for exact match of the entire question
+    if normalized_message in answer_map and answer_map[normalized_message]:
+        return answer_map[normalized_message]
+    
+    # 2. Phrase-based matching for known question variations
+    question_phrases = get_question_phrases()
+    for canonical_form, phrases in question_phrases.items():
+        if any(phrase in normalized_message for phrase in phrases):
+            if canonical_form in answer_map and answer_map[canonical_form]:
+                return answer_map[canonical_form]
+    
+    # 3. Check for exact key matches in the message (whole words only)
     for key in answer_map:
-        if key in message_text_lower and answer_map[key]:
+        if answer_map[key]:
+            # Match whole words only to prevent false positives
+            if re.search(r'\b' + re.escape(key) + r'\b', normalized_message):
+                return answer_map[key]
+    
+    # 4. Fallback to substring match if no exact match found (most permissive)
+    for key in answer_map:
+        if answer_map[key] and key in normalized_message:
             return answer_map[key]
 
     # If no answer found and callback is provided, get user input
@@ -293,9 +392,9 @@ def handle_chatbot(driver, max_attempts: int = 20, get_user_input: Optional[Call
                 print(f"Could not extract message text: {e}")
                 break
 
-            if "thank you" in message_text.lower():
-                print("Chatbot conversation completed successfully")
-                break
+            # if "thank you" in message_text.lower():
+            #     print("Chatbot conversation completed successfully")
+            #     break
 
             answer = retrieve_answer(message_text, get_user_input)
             if not answer or answer == "Not specified":
