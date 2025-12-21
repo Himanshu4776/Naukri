@@ -7,7 +7,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from dotenv import load_dotenv
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Callable
 
 # Load environment variables
 load_dotenv()
@@ -235,20 +235,33 @@ def check_apply_success(driver) -> bool:
         return False
 
 
-def retrieve_answer(message_text: str) -> Optional[str]:
-    """Retrieve answer from answer map based on message text."""
+def retrieve_answer(message_text: str, get_user_input: Optional[Callable[[str], str]] = None) -> Optional[str]:
+    """
+    Retrieve answer from answer map based on message text.
+    If answer not found and get_user_input callback is provided, use it to get user input.
+    """
     message_text_lower = message_text.lower()
     answer_map = load_answer_map()
 
+    # First check environment variable answers
     for key in answer_map:
-        if key in message_text_lower:
+        if key in message_text_lower and answer_map[key]:
             return answer_map[key]
 
+    # If no answer found and callback is provided, get user input
+    if get_user_input:
+        print(f"No predefined answer for: {message_text}")
+        print("Requesting user input via WebSocket...")
+        user_answer = get_user_input(message_text)
+        if user_answer and user_answer.strip():
+            return user_answer.strip()
+        return "Not specified"
+    
     print(f"No predefined answer for: {message_text}")
     return "Not specified"
 
 
-def handle_chatbot(driver, max_attempts: int = 20):
+def handle_chatbot(driver, max_attempts: int = 20, get_user_input: Optional[Callable[[str], str]] = None):
     """Handle chatbot questions until no more questions or max attempts reached."""
     attempt = 0
     while attempt < max_attempts:
@@ -284,8 +297,8 @@ def handle_chatbot(driver, max_attempts: int = 20):
                 print("Chatbot conversation completed successfully")
                 break
 
-            answer = retrieve_answer(message_text)
-            if not answer:
+            answer = retrieve_answer(message_text, get_user_input)
+            if not answer or answer == "Not specified":
                 print("No answer found for question")
                 break
                 
@@ -335,6 +348,7 @@ class NaukriAutomationService:
         self.is_running = False
         self.jobs_applied = 0
         self.jobs_skipped = 0
+        self.get_user_input: Optional[Callable[[str], str]] = None
     
     def initialize_driver(self):
         """Initialize Chrome WebDriver."""
@@ -483,7 +497,7 @@ class NaukriAutomationService:
                     else:
                         try:
                             print('Chatbot detected. Handling chatbot questions...')
-                            handle_chatbot(self.driver)
+                            handle_chatbot(self.driver, get_user_input=self.get_user_input)
                             if check_apply_success(self.driver):
                                 self.jobs_applied += 1
                         except Exception as e:
