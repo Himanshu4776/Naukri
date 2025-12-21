@@ -641,6 +641,15 @@ class NaukriAutomationService:
         
         self.is_running = False
     
+    def handle_chatbot(self, max_attempts: int = 20, get_user_input: Optional[Callable[[str], str]] = None):
+        """Handle chatbot questions until no more questions or max attempts reached.
+        
+        Args:
+            max_attempts: Maximum number of questions to answer before giving up
+            get_user_input: Optional callback function to get user input if no answer is found
+        """
+        return handle_chatbot(self.driver, max_attempts, get_user_input or self.get_user_input)
+    
     def close(self):
         """Close the driver."""
         if self.driver:
