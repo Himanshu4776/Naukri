@@ -12,14 +12,6 @@ from typing import Optional, Dict, List, Callable
 # Load environment variables
 load_dotenv()
 
-# Get credentials from environment variables
-USERNAME = os.getenv('NAUKRI_EMAIL')
-PASSWORD = os.getenv('NAUKRI_PASSWORD')
-
-# Validate credentials
-if not USERNAME or not PASSWORD:
-    raise ValueError("Please set NAUKRI_EMAIL and NAUKRI_PASSWORD in your .env file")
-
 
 def load_answer_map() -> Dict[str, Optional[str]]:
     """Load all answer map values from environment variables."""
@@ -471,8 +463,21 @@ class NaukriAutomationService:
         if self.driver is None:
             self.driver = webdriver.Chrome()
     
-    def login(self):
-        """Login to Naukri.com."""
+    def login(self, email: Optional[str] = None, password: Optional[str] = None):
+        """Login to Naukri.com.
+        
+        Args:
+            email: Naukri email/username. If not provided, falls back to env var.
+            password: Naukri password. If not provided, falls back to env var.
+        """
+        # Use provided credentials or fall back to environment variables
+        username = email or os.getenv('NAUKRI_EMAIL')
+        pwd = password or os.getenv('NAUKRI_PASSWORD')
+        
+        # Validate credentials when actually needed
+        if not username or not pwd:
+            raise ValueError("Naukri credentials not provided. Please provide email and password, or set NAUKRI_EMAIL and NAUKRI_PASSWORD in your .env file")
+        
         if not self.driver:
             self.initialize_driver()
         
@@ -484,9 +489,9 @@ class NaukriAutomationService:
         time.sleep(2)
 
         email_input = self.driver.find_element(By.XPATH, '//input[@placeholder="Enter your active Email ID / Username"]')
-        email_input.send_keys(USERNAME)
+        email_input.send_keys(username)
         password_input = self.driver.find_element(By.XPATH, '//input[@placeholder="Enter your password"]')
-        password_input.send_keys(PASSWORD)
+        password_input.send_keys(pwd)
         password_input.send_keys(Keys.RETURN)
         time.sleep(5)
     

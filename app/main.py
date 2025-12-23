@@ -1,6 +1,7 @@
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import threading
 import json
@@ -12,9 +13,13 @@ from pathlib import Path
 from app.models.schemas import (
     StartApplicationRequest,
     JobApplicationResponse,
-    ApplicationStatus
+    ApplicationStatus,
+    NaukriCredentialsRequest,
+    NaukriCredentialsResponse,
 )
 from app.services.naukri_service import NaukriAutomationService
+from app.auth import require_clerk_user, verify_ws_token
+from app.db import init_db, save_naukri_credentials, get_naukri_credentials, has_naukri_credentials
 
 # Global service instance
 naukri_service: Optional[NaukriAutomationService] = None
@@ -34,6 +39,7 @@ async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown."""
     global naukri_service
     # Startup
+    init_db()
     naukri_service = NaukriAutomationService()
     naukri_service.initialize_driver()
     yield
@@ -47,6 +53,24 @@ app = FastAPI(
     description="API for automating job applications on Naukri.com",
     version="1.0.0",
     lifespan=lifespan
+)
+
+# Add CORS middleware to allow frontend requests
+# Allow common development ports and use regex for any localhost port
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:3000",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5174",
+    ],
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?",  # Allow any localhost port via regex
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # Frontend directory path
@@ -75,18 +99,62 @@ async def root():
     }
 
 
+@app.post("/api/naukri-credentials", response_model=dict)
+async def save_credentials(
+    request: NaukriCredentialsRequest,
+    user=Depends(require_clerk_user)
+):
+    """Save Naukri credentials for the authenticated user."""
+    try:
+        clerk_id = user["clerk_id"]
+        save_naukri_credentials(clerk_id, request.email, request.password)
+        return {
+            "status": "success",
+            "message": "Naukri credentials saved successfully"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save credentials: {str(e)}")
+
+
+@app.get("/api/naukri-credentials", response_model=NaukriCredentialsResponse)
+async def get_credentials(user=Depends(require_clerk_user)):
+    """Get Naukri credentials status for the authenticated user."""
+    clerk_id = user["clerk_id"]
+    has_creds = has_naukri_credentials(clerk_id)
+    
+    if has_creds:
+        creds = get_naukri_credentials(clerk_id)
+        return NaukriCredentialsResponse(
+            has_credentials=True,
+            email=creds["email"] if creds else None
+        )
+    else:
+        return NaukriCredentialsResponse(has_credentials=False)
+
+
 @app.post("/api/login", response_model=dict)
-async def login():
-    """Login to Naukri.com."""
+async def login(user=Depends(require_clerk_user)):
+    """Login to Naukri.com using user's saved credentials."""
     try:
         if not naukri_service:
             raise HTTPException(status_code=500, detail="Service not initialized")
         
-        naukri_service.login()
+        clerk_id = user["clerk_id"]
+        creds = get_naukri_credentials(clerk_id)
+        
+        if not creds:
+            raise HTTPException(
+                status_code=400,
+                detail="Naukri credentials not found. Please save your credentials first."
+            )
+        
+        naukri_service.login(email=creds["email"], password=creds["password"])
         return {
             "status": "success",
             "message": "Successfully logged in to Naukri.com"
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Login failed: {str(e)}")
 
@@ -95,7 +163,8 @@ async def login():
 async def search_jobs(
     keywords: Optional[List[str]] = None,
     experience_years: int = 3,
-    locations: str = "Bengaluru, Kolkata, Hyderabad, Pune"
+    locations: str = "Bengaluru, Kolkata, Hyderabad, Pune",
+    user=Depends(require_clerk_user)
 ):
     """Search for jobs with given criteria."""
     try:
@@ -145,7 +214,7 @@ def get_user_input_via_websocket(question: str) -> str:
         return "Not specified"
 
 
-def run_automation(request: StartApplicationRequest):
+def run_automation(request: StartApplicationRequest, clerk_id: str):
     """Background task to run automation."""
     global naukri_service, stop_flag
     
@@ -159,11 +228,18 @@ def run_automation(request: StartApplicationRequest):
         # Reset stop flag
         stop_flag.clear()
         
+        # Get user's Naukri credentials
+        creds = get_naukri_credentials(clerk_id)
+        if not creds:
+            print(f"❌ No Naukri credentials found for user {clerk_id}")
+            return
+        
         # Login if not already logged in
         try:
-            naukri_service.login()
-        except:
-            pass  # Already logged in or error
+            naukri_service.login(email=creds["email"], password=creds["password"])
+        except Exception as e:
+            print(f"❌ Login failed: {e}")
+            return
         
         # Search for jobs
         naukri_service.search_jobs(
@@ -183,12 +259,21 @@ def run_automation(request: StartApplicationRequest):
 
 
 @app.post("/api/start", response_model=JobApplicationResponse)
-async def start_application(request: StartApplicationRequest):
+async def start_application(request: StartApplicationRequest, user=Depends(require_clerk_user)):
     """Start the job application automation process."""
     global naukri_service, background_thread, stop_flag
     
     if not naukri_service:
         raise HTTPException(status_code=500, detail="Service not initialized")
+    
+    clerk_id = user["clerk_id"]
+    
+    # Check if user has saved credentials
+    if not has_naukri_credentials(clerk_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Naukri credentials not found. Please save your credentials first using /api/naukri-credentials"
+        )
     
     if naukri_service.is_running:
         return JobApplicationResponse(
@@ -204,7 +289,7 @@ async def start_application(request: StartApplicationRequest):
     # Start automation in background thread
     background_thread = threading.Thread(
         target=run_automation,
-        args=(request,),
+        args=(request, clerk_id),
         daemon=True
     )
     background_thread.start()
@@ -218,7 +303,7 @@ async def start_application(request: StartApplicationRequest):
 
 
 @app.get("/api/status", response_model=JobApplicationResponse)
-async def get_status():
+async def get_status(user=Depends(require_clerk_user)):
     """Get the current status of the automation."""
     global naukri_service
     
@@ -241,7 +326,7 @@ async def get_status():
 
 
 @app.post("/api/stop", response_model=JobApplicationResponse)
-async def stop_application():
+async def stop_application(user=Depends(require_clerk_user)):
     """Stop the job application automation process."""
     global naukri_service, stop_flag
     
@@ -268,7 +353,7 @@ async def stop_application():
 
 
 @app.get("/api/stats", response_model=dict)
-async def get_stats():
+async def get_stats(user=Depends(require_clerk_user)):
     """Get statistics about the automation."""
     global naukri_service
     
@@ -287,13 +372,33 @@ async def get_stats():
 async def websocket_endpoint(websocket: WebSocket):
     """WebSocket endpoint for real-time question/answer communication."""
     global active_websocket, question_queue, answer_queue, websocket_connected
-    
+
+    token = websocket.query_params.get("token")
+    if not token:
+        print("❌ WebSocket connection rejected: Missing authentication token")
+        await websocket.close(code=4401, reason="Missing authentication token")
+        return
+
+    try:
+        ws_user = await verify_ws_token(token)
+        print(f"✅ WebSocket token verified for user: {ws_user.get('clerk_id', 'unknown')}")
+    except HTTPException as exc:
+        print(f"❌ WebSocket authentication failed: {exc.detail}")
+        await websocket.close(code=4401, reason=exc.detail)
+        return
+    except Exception as exc:
+        print(f"❌ WebSocket authentication error: {type(exc).__name__}: {str(exc)}")
+        import traceback
+        traceback.print_exc()
+        await websocket.close(code=4401, reason=f"Authentication error: {str(exc)}")
+        return
+
     await websocket.accept()
     
     with websocket_lock:
         active_websocket = websocket
         websocket_connected.set()  # Signal that WebSocket is connected
-        print("✅ WebSocket connected - ready to receive questions")
+        print(f"✅ WebSocket connected - ready to receive questions (user={ws_user['clerk_id']})")
     
     try:
         # Send connection confirmation

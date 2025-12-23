@@ -33,3 +33,13 @@ class StartApplicationRequest(BaseModel):
     min_experience: Optional[int] = 1
     max_experience: Optional[int] = 4
 
+
+class NaukriCredentialsRequest(BaseModel):
+    email: str
+    password: str
+
+
+class NaukriCredentialsResponse(BaseModel):
+    has_credentials: bool
+    email: Optional[str] = None  # Only return email, never password
+
