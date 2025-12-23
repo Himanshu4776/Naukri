@@ -1,3 +1,4 @@
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +21,8 @@ from app.models.schemas import (
 from app.services.naukri_service import NaukriAutomationService
 from app.auth import require_clerk_user, verify_ws_token
 from app.db import init_db, save_naukri_credentials, get_naukri_credentials, has_naukri_credentials
+
+load_dotenv()  # Load environment variables from .env file
 
 # Global service instance
 naukri_service: Optional[NaukriAutomationService] = None
