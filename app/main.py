@@ -1,5 +1,6 @@
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from websockets.exceptions import ConnectionClosedError
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -403,12 +404,33 @@ async def websocket_endpoint(websocket: WebSocket):
         websocket_connected.set()  # Signal that WebSocket is connected
         print(f"✅ WebSocket connected - ready to receive questions (user={ws_user['clerk_id']})")
     
+    async def safe_send_json(ws: WebSocket, payload: dict) -> bool:
+        """Send JSON over websocket and return False if socket closed.
+
+        Returns True on success, False if the connection is closed or send fails.
+        """
+        try:
+            await ws.send_json(payload)
+            return True
+        except ConnectionClosedError:
+            # websockets library connection closed
+            print("❌ safe_send_json: connection already closed")
+            return False
+        except Exception as exc:
+            # Other send errors - log and treat as closed
+            print(f"❌ safe_send_json error: {exc}")
+            return False
+
     try:
         # Send connection confirmation
-        await websocket.send_json({
+        sent = await safe_send_json(websocket, {
             "type": "connected",
             "message": "WebSocket connected. Ready to receive questions."
         })
+        if not sent:
+            # If we couldn't send the initial confirmation, bail out early
+            print("⚠️  Could not send connection confirmation; closing handler")
+            return
         
         # Monitor for questions from the automation thread
         import asyncio
@@ -421,10 +443,13 @@ async def websocket_endpoint(websocket: WebSocket):
                     try:
                         question = question_queue.get_nowait()
                         print(f"📨 Sending question to frontend: {question}")
-                        await websocket.send_json({
+                        sent = await safe_send_json(websocket, {
                             "type": "question",
                             "question": question
                         })
+                        if not sent:
+                            print("❌ Failed to send question; websocket closed")
+                            break
                         print(f"✅ Question sent to frontend successfully")
                     except queue.Empty:
                         pass  # No question available
@@ -441,18 +466,23 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             try:
                 data = await websocket.receive_json()
-                
+
                 if data.get("type") == "answer":
                     answer = data.get("answer", "")
                     print(f"📥 Answer received from frontend: {answer}")
                     answer_queue.put(answer)
-                    await websocket.send_json({
+                    sent = await safe_send_json(websocket, {
                         "type": "answer_received",
                         "message": f"Answer received: {answer}"
                     })
+                    if not sent:
+                        print("❌ Could not send answer_received ack; websocket closed")
+                        break
                 elif data.get("type") == "ping":
-                    await websocket.send_json({"type": "pong"})
-                    
+                    sent = await safe_send_json(websocket, {"type": "pong"})
+                    if not sent:
+                        break
+
             except WebSocketDisconnect:
                 print("⚠️  WebSocket disconnected")
                 break
@@ -462,6 +492,10 @@ async def websocket_endpoint(websocket: WebSocket):
         
         # Cancel question task
         question_task.cancel()
+        try:
+            await question_task
+        except asyncio.CancelledError:
+            pass
         
     except Exception as e:
         print(f"❌ WebSocket error: {e}")
