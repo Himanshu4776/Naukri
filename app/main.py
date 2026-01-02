@@ -221,37 +221,36 @@ def get_user_input_via_websocket(question: str) -> str:
 def run_automation(request: StartApplicationRequest, clerk_id: str):
     """Background task to run automation."""
     global naukri_service, stop_flag
-    
     try:
         if not naukri_service:
             return
-        
+
         # Set the get_user_input callback
         naukri_service.get_user_input = get_user_input_via_websocket
-        
+
         # Reset stop flag
         stop_flag.clear()
-        
+
         # Get user's Naukri credentials
         creds = get_naukri_credentials(clerk_id)
         if not creds:
             print(f"❌ No Naukri credentials found for user {clerk_id}")
             return
-        
+
         # Login if not already logged in
         try:
             naukri_service.login(email=creds["email"], password=creds["password"])
         except Exception as e:
             print(f"❌ Login failed: {e}")
             return
-        
+
         # Search for jobs
         naukri_service.search_jobs(
             keywords=request.keywords,
             experience_years=request.experience_years,
             locations=request.locations
         )
-        
+
         # Apply to jobs
         naukri_service.apply_to_jobs(
             min_experience=request.min_experience,
@@ -330,9 +329,9 @@ async def get_status(user=Depends(require_clerk_user)):
 
 
 @app.post("/api/stop", response_model=JobApplicationResponse)
-async def stop_application(user=Depends(require_clerk_user)):
+async def stop_application(user=Depends(require_clerk_user), force: bool = False):
     """Stop the job application automation process."""
-    global naukri_service, stop_flag
+    global naukri_service, stop_flag, active_websocket
     
     if not naukri_service:
         raise HTTPException(status_code=500, detail="Service not initialized")
@@ -345,15 +344,47 @@ async def stop_application(user=Depends(require_clerk_user)):
             jobs_skipped=naukri_service.jobs_skipped
         )
     
-    # Set stop flag
-    stop_flag.set()
-    
-    return JobApplicationResponse(
-        status=ApplicationStatus.stopped,
-        message="Stop signal sent. Automation will stop after current job.",
-        jobs_applied=naukri_service.jobs_applied,
-        jobs_skipped=naukri_service.jobs_skipped
-    )
+    try:
+        # Set stop flag to notify background thread
+        stop_flag.set()
+
+        # Close WebSocket connection if active
+        if active_websocket:
+            try:
+                await active_websocket.close()
+            except Exception as e:
+                print(f"Error closing WebSocket: {e}")
+
+        if force:
+            # Immediate force-close of browser
+            try:
+                print("🔌 /api/stop called with force=true - forcing browser quit now")
+                naukri_service.close()
+            except Exception as e:
+                print(f"❌ Error while closing driver on forced stop: {e}")
+
+            return JobApplicationResponse(
+                status=ApplicationStatus.stopped,
+                message="Stop signal sent. Browser closed immediately (force).",
+                jobs_applied=naukri_service.jobs_applied,
+                jobs_skipped=naukri_service.jobs_skipped
+            )
+        else:
+            # Graceful stop: signal service to stop and let the background thread exit
+            try:
+                naukri_service.stop()
+            except Exception as e:
+                print(f"❌ Error calling naukri_service.stop(): {e}")
+
+            return JobApplicationResponse(
+                status=ApplicationStatus.stopped,
+                message="Stop signal sent. Automation will stop after current job (graceful).",
+                jobs_applied=naukri_service.jobs_applied,
+                jobs_skipped=naukri_service.jobs_skipped
+            )
+    except Exception as e:
+        print(f"Error stopping automation: {e}")
+        raise HTTPException(status_code=500, detail=f"Error stopping automation: {str(e)}")
 
 
 @app.get("/api/stats", response_model=dict)

@@ -457,6 +457,7 @@ class NaukriAutomationService:
         self.jobs_applied = 0
         self.jobs_skipped = 0
         self.get_user_input: Optional[Callable[[str], str]] = None
+        self._force_stop = False
     
     def initialize_driver(self):
         """Initialize Chrome WebDriver."""
@@ -546,115 +547,137 @@ class NaukriAutomationService:
             raise ValueError("Driver not initialized. Please login first.")
         
         self.is_running = True
+        self._force_stop = False  # Reset force stop flag
         self.jobs_applied = 0
         self.jobs_skipped = 0
         
-        while True:
-            if stop_flag and stop_flag.is_set():
-                print("Stop flag set, stopping automation")
-                break
-            
-            jobs = self.driver.find_elements(By.XPATH, "//a[contains(@href, '/job-listings-')]")
-            if jobs:
-                for job in jobs:
-                    if stop_flag and stop_flag.is_set():
-                        break
-                    
-                    job_url = job.get_attribute('href')
-                    self.driver.execute_script(f"window.open('{job_url}', '_blank', 'noopener,noreferrer,width=1200,height=800');")
-                    time.sleep(2)
-                    self.driver.switch_to.window(self.driver.window_handles[-1])
-                    time.sleep(3)
-                    
-                    # Check experience
-                    try:
-                        exp_span = self.driver.find_element(By.XPATH, "//div[contains(@class, 'exp')]/span")
-                        exp_text = exp_span.text.strip()
-                        match = re.search(r'(\d+)\s*-\s*(\d+)', exp_text)
-                        if match:
-                            min_exp = int(match.group(1))
-                            max_exp = int(match.group(2))
-                            if not (min_experience <= min_exp <= max_experience or min_experience <= max_exp <= max_experience):
-                                print(f'Skipped job with experience {exp_text}')
-                                self.jobs_skipped += 1
-                                self.driver.close()
-                                self.driver.switch_to.window(self.driver.window_handles[0])
-                                time.sleep(2)
-                                continue
-                    except Exception:
-                        print('Could not read experience, skipping job.')
-                        self.jobs_skipped += 1
-                        self.driver.close()
-                        self.driver.switch_to.window(self.driver.window_handles[0])
+        try:
+            while not self._force_stop:
+                if stop_flag and stop_flag.is_set():
+                    print("Stop flag detected, stopping automation")
+                    self._force_stop = True
+                    break
+
+                jobs = self.driver.find_elements(By.XPATH, "//a[contains(@href, '/job-listings-')]")
+                if jobs:
+                    for job in jobs:
+                        if self._force_stop or (stop_flag and stop_flag.is_set()):
+                            print("Stop flag set, stopping automation")
+                            self.is_running = False
+                            break
+
+                        job_url = job.get_attribute('href')
+                        self.driver.execute_script(f"window.open('{job_url}', '_blank', 'noopener,noreferrer,width=1200,height=800');")
                         time.sleep(2)
-                        continue
-                    
-                    # Check for external apply
-                    try:
-                        external_apply = self.driver.find_elements(By.XPATH, "//*[contains(text(), 'Apply on company website') or contains(text(), 'Apply on external site') or contains(text(), 'Apply on company site')]")
-                        if external_apply:
-                            print('Skipped external apply job.')
+                        self.driver.switch_to.window(self.driver.window_handles[-1])
+                        time.sleep(3)
+
+                        # Check experience
+                        try:
+                            exp_span = self.driver.find_element(By.XPATH, "//div[contains(@class, 'exp')]/span")
+                            exp_text = exp_span.text.strip()
+                            match = re.search(r'(\d+)\s*-\s*(\d+)', exp_text)
+                            if match:
+                                min_exp = int(match.group(1))
+                                max_exp = int(match.group(2))
+                                if not (min_experience <= min_exp <= max_experience or min_experience <= max_exp <= max_experience):
+                                    print(f'Skipped job with experience {exp_text}')
+                                    self.jobs_skipped += 1
+                                    self.driver.close()
+                                    self.driver.switch_to.window(self.driver.window_handles[0])
+                                    time.sleep(2)
+                                    continue
+                        except Exception:
+                            print('Could not read experience, skipping job.')
                             self.jobs_skipped += 1
                             self.driver.close()
                             self.driver.switch_to.window(self.driver.window_handles[0])
                             time.sleep(2)
                             continue
-                    except Exception:
-                        pass
-                    
-                    # Click Apply button
-                    try:
-                        apply_btn = self.driver.find_element(By.XPATH, "//button[contains(text(), 'Apply') or contains(text(), 'Apply Now')]")
-                        self.driver.execute_script("arguments[0].click();", apply_btn)
-                        time.sleep(3)
-                        print(f"Clicked Apply button for: {job_url}")
-                    except Exception:
-                        print('Apply button not found.')
-                    
-                    # Handle chatbot if needed
-                    if check_apply_success(self.driver):
-                        print("Apply completed successfully without chatbot")
-                        self.jobs_applied += 1
-                    else:
+
+                        # Check for external apply
                         try:
-                            print('Chatbot detected. Handling chatbot questions...')
-                            handle_chatbot(self.driver, get_user_input=self.get_user_input)
+                            external_apply = self.driver.find_elements(By.XPATH, "//*[contains(text(), 'Apply on company website') or contains(text(), 'Apply on external site') or contains(text(), 'Apply on company site')]")
+                            if external_apply:
+                                print('Skipped external apply job.')
+                                self.jobs_skipped += 1
+                                self.driver.close()
+                                self.driver.switch_to.window(self.driver.window_handles[0])
+                                time.sleep(2)
+                                continue
+                        except Exception:
+                            pass
+
+                        # Click Apply button
+                        try:
+                            apply_btn = self.driver.find_element(By.XPATH, "//button[contains(text(), 'Apply') or contains(text(), 'Apply Now')]")
+                            self.driver.execute_script("arguments[0].click();", apply_btn)
+                            time.sleep(3)
+                            print(f"Clicked Apply button for: {job_url}")
+                        except Exception:
+                            print('Apply button not found.')
+
+                        if self._force_stop or (stop_flag and stop_flag.is_set()):
+                            print("Stop requested, skipping chatbot handling")
+                            break
+
+                        try:
                             if check_apply_success(self.driver):
+                                print("Apply completed successfully without chatbot")
                                 self.jobs_applied += 1
+                            else:
+                                print('Chatbot detected. Handling chatbot questions...')
+                                handle_chatbot(self.driver, get_user_input=self.get_user_input)
+                                if check_apply_success(self.driver):
+                                    self.jobs_applied += 1
                         except Exception as e:
                             print(f'Error in chatbot handling: {e}')
-                    
-                    self.driver.close()
-                    self.driver.switch_to.window(self.driver.window_handles[0])
-                    time.sleep(2)
-            else:
-                print('No jobs found.')
-                break
-            
-            # Pagination
-            try:
-                next_btn = self.driver.find_element(By.XPATH, "//a[contains(@class, 'styles_btn-secondary__2AsIP') and span[text()='Next']]")
-                if next_btn.is_enabled():
-                    self.driver.execute_script("arguments[0].click();", next_btn)
-                    time.sleep(5)
+                            if stop_flag and stop_flag.is_set():
+                                print("Stop requested during chatbot handling")
+                                self._force_stop = True
+                                break
+
+                        self.driver.close()
+                        self.driver.switch_to.window(self.driver.window_handles[0])
+                        time.sleep(2)
                 else:
-                    print('Next button not enabled, ending pagination.')
+                    print('No jobs found.')
                     break
-            except Exception:
-                print('Next button not found, ending pagination.')
-                break
-        
-        self.is_running = False
+
+                # Pagination
+                try:
+                    next_btn = self.driver.find_element(By.XPATH, "//a[contains(@class, 'styles_btn-secondary__2AsIP') and span[text()='Next']]")
+                    if next_btn.is_enabled():
+                        self.driver.execute_script("arguments[0].click();", next_btn)
+                        time.sleep(5)
+                    else:
+                        print('Next button not enabled, ending pagination.')
+                        break
+                except Exception:
+                    print('Next button not found, ending pagination.')
+                    break
+
+        except Exception as e:
+            print(f"Error in apply_to_jobs: {e}")
+            raise
+        finally:
+            self.is_running = False
+            print("Automation stopped")
     
     def handle_chatbot(self, max_attempts: int = 20, get_user_input: Optional[Callable[[str], str]] = None):
         """Handle chatbot questions until no more questions or max attempts reached.
-        
+
         Args:
             max_attempts: Maximum number of questions to answer before giving up
             get_user_input: Optional callback function to get user input if no answer is found
         """
         return handle_chatbot(self.driver, max_attempts, get_user_input or self.get_user_input)
     
+    def stop(self):
+        """Stop the automation gracefully."""
+        self.is_running = False
+        self._force_stop = True
+        
     def close(self):
         """Close the driver."""
         if self.driver:
