@@ -32,6 +32,50 @@ else:
 
 _cipher = Fernet(_encryption_key)
 
+RAW_KEY_CANONICAL_MAP = {
+    "answer_ctc": "ctc",
+    "answer_location": "location",
+    "answer_current_ctc": "current ctc",
+    "answer_expected_ctc": "expected ctc",
+    "answer_current_salary": "current salary",
+    "answer_salary_expectations": "salary expectations",
+    "answer_currently_serving_notice_period": "currently serving notice period",
+    "answer_notice_period": "notice period",
+    "answer_are_you_currently_working": "are you currently working",
+    "answer_experience": "experience",
+    "answer_current_company": "current company",
+    "answer_current_role": "current role",
+    "answer_highest_qualification": "highest qualification",
+    "answer_current_location": "current location",
+    "answer_willing_to_relocate": "willing to relocate",
+    "answer_open_to_relocating": "open to relocating",
+    "answer_open_to_relocation": "open to relocation",
+    "answer_open_to_relocate": "open to relocate",
+    "answer_relocation": "relocation",
+    "answer_skills": "skills",
+    "answer_availability": "availability",
+    "answer_expected_salary": "expected salary",
+    "answer_country_code": "country code",
+    "answer_have_you_been_employed_by": "Have you been employed by",
+    "answer_if_yes_employee_id": "If Yes, Employee ID",
+    "answer_visa_type": "visa type",
+    "answer_legally_authorized": "legally authorized",
+    "answer_require_sponsorship": "require sponsorship",
+    "answer_date_of_birth": "date of birth",
+    "answer_a_career_break": "a career break",
+    "answer_date_of_joining": "date of joining",
+    "answer_consent": "consent",
+    "answer_linkedin": "linkedin",
+    "answer_github": "github",
+    "answer_acknowledge": "acknowledge",
+    "answer_visa_sponsorship": "visa sponsorship",
+    "answer_salutation": "salutation",
+    "answer_name": "name",
+    "answer_email": "email",
+    "answer_phone": "phone",
+    "answer_currently_located": "currently located",
+}
+
 
 def _get_connection():
     return psycopg.connect(DB_URL, autocommit=False)
@@ -238,7 +282,22 @@ def get_profile_answers(clerk_id: str) -> Optional[Dict[str, Any]]:
 
 def transform_and_upsert_profile_answers(clerk_id: str, raw_answers: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     answers = raw_answers or {}
-    answer_map = {key.lower(): value for key, value in answers.items() if value is not None}
-    return upsert_profile_answers(clerk_id, answer_map)
+    transformed: Dict[str, Any] = {}
+
+    for key, value in answers.items():
+        if value is None:
+            continue
+
+        normalized_key = key.strip().lower()
+        canonical = RAW_KEY_CANONICAL_MAP.get(normalized_key)
+        if not canonical:
+            cleaned = normalized_key
+            if cleaned.startswith("answer_"):
+                cleaned = cleaned[len("answer_") :]
+            canonical = cleaned.replace('_', ' ')
+
+        transformed[canonical] = value
+
+    return upsert_profile_answers(clerk_id, transformed)
 
 
