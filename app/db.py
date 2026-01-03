@@ -2,11 +2,13 @@ import os
 import threading
 import base64
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 from cryptography.fernet import Fernet
 
 # psycopg v3
 import psycopg
+from psycopg.types.json import Jsonb
 
 DB_URL = os.getenv("NAUKRI_DATABASE_URL")
 if not DB_URL:
@@ -69,6 +71,18 @@ def init_db():
                       created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
                       updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
                       FOREIGN KEY (clerk_id) REFERENCES users(clerk_id) ON DELETE CASCADE
+                    )
+                    """
+                )
+
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS profile_answers (
+                      id UUID PRIMARY KEY,
+                      clerk_id TEXT NOT NULL UNIQUE REFERENCES users(clerk_id) ON DELETE CASCADE,
+                      answers JSONB NOT NULL,
+                      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                     )
                     """
                 )
@@ -176,4 +190,55 @@ def get_naukri_credentials(clerk_id: str) -> Optional[Dict[str, str]]:
 
 def has_naukri_credentials(clerk_id: str) -> bool:
     return get_naukri_credentials(clerk_id) is not None
+
+
+def upsert_profile_answers(clerk_id: str, answers: Dict[str, Any]) -> Dict[str, Any]:
+    record_id = uuid4()
+
+    with _db_lock:
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO profile_answers (id, clerk_id, answers)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (clerk_id) DO UPDATE SET
+                      answers = EXCLUDED.answers,
+                      updated_at = CURRENT_TIMESTAMP
+                    RETURNING clerk_id, answers, created_at, updated_at
+                    """,
+                    (str(record_id), clerk_id, Jsonb(answers)),
+                )
+                row = cur.fetchone()
+                if not row:
+                    raise RuntimeError("Failed to persist profile answers")
+                result = _row_to_dict(cur, row)
+            conn.commit()
+
+    return result
+
+
+def get_profile_answers(clerk_id: str) -> Optional[Dict[str, Any]]:
+    with _db_lock:
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT clerk_id, answers
+                    FROM profile_answers
+                    WHERE clerk_id = %s
+                    """,
+                    (clerk_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                return _row_to_dict(cur, row)
+
+
+def transform_and_upsert_profile_answers(clerk_id: str, raw_answers: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    answers = raw_answers or {}
+    answer_map = {key.lower(): value for key, value in answers.items() if value is not None}
+    return upsert_profile_answers(clerk_id, answer_map)
+
 

@@ -12,54 +12,22 @@ from typing import Optional, Dict, List, Callable
 # Load environment variables
 load_dotenv()
 
+_current_answer_map: Dict[str, Optional[str]] = {}
+
+
+def set_answer_map(answer_map: Optional[Dict[str, Optional[str]]]) -> None:
+    """Set the in-memory answer map used during automation."""
+    global _current_answer_map
+    if not answer_map:
+        _current_answer_map = {}
+        return
+
+    _current_answer_map = {key.lower(): value for key, value in answer_map.items() if value is not None}
+
 
 def load_answer_map() -> Dict[str, Optional[str]]:
-    """Load all answer map values from environment variables."""
-    return {
-        "ctc": os.getenv('ANSWER_CTC'),
-        "location": os.getenv('ANSWER_LOCATION'),
-        "current ctc": os.getenv('ANSWER_CURRENT_CTC'),
-        "expected ctc": os.getenv('ANSWER_EXPECTED_CTC'),
-        "current salary": os.getenv('ANSWER_CURRENT_SALARY'),
-        "salary expectations": os.getenv('ANSWER_SALARY_EXPECTATIONS'),
-        "currently serving notice period": os.getenv('ANSWER_CURRENTLY_SERVING_NOTICE_PERIOD'),
-        "notice period": os.getenv('ANSWER_NOTICE_PERIOD'),
-        "are you currently working": os.getenv('ANSWER_ARE_YOU_CURRENTLY_WORKING'),
-        "experience": os.getenv('ANSWER_EXPERIENCE'),
-        "current company": os.getenv('ANSWER_CURRENT_COMPANY'),
-        "current role": os.getenv('ANSWER_CURRENT_ROLE'),
-        "highest qualification": os.getenv('ANSWER_HIGHEST_QUALIFICATION'),
-        "current location": os.getenv('ANSWER_CURRENT_LOCATION'),
-        # Group all relocation-related questions together
-        "willing to relocate": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
-        "open to relocating": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
-        "open to relocation": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
-        "open to relocate": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
-        "relocation": os.getenv('ANSWER_WILLING_TO_RELOCATE'),
-        "skills": os.getenv('ANSWER_SKILLS'),
-        "availability": os.getenv('ANSWER_AVAILABILITY'),
-        "expected salary": os.getenv('ANSWER_EXPECTED_SALARY'),
-        "country code": os.getenv('ANSWER_COUNTRY_CODE'),
-        "Have you been employed by": os.getenv('ANSWER_HAVE_YOU_BEEN_EMPLOYED_BY'),
-        "If Yes, Employee ID": os.getenv('ANSWER_IF_YES_EMPLOYEE_ID'),
-        "visa type": os.getenv('ANSWER_VISA_TYPE'),
-        "legally authorized": os.getenv('ANSWER_LEGALLY_AUTHORIZED'),
-        "require sponsorship": os.getenv('ANSWER_REQUIRE_SPONSORSHIP'),
-        "date of birth": os.getenv('ANSWER_DATE_OF_BIRTH'),
-        "a career break": os.getenv('ANSWER_A_CAREER_BREAK'),
-        "date of joining": os.getenv('ANSWER_DATE_OF_JOINING'),
-        "consent": os.getenv('ANSWER_CONSENT'),
-        "linkedin": os.getenv('ANSWER_LINKEDIN'),
-        "github": os.getenv('ANSWER_GITHUB'),
-        "acknowledge": os.getenv('ANSWER_ACKNOWLEDGE'),
-        "visa sponsorship": os.getenv('ANSWER_VISA_SPONSORSHIP'),
-        "Saluation": os.getenv('ANSWER_SALUTATION'),
-        "Name": os.getenv('ANSWER_NAME'),
-        "Email": os.getenv('ANSWER_EMAIL'),
-        "Phone": os.getenv('ANSWER_PHONE'),
-        "open to relocating": os.getenv('ANSWER_OPEN_TO_RELOCATING'),
-        "currently located": os.getenv('ANSWER_CURRENTLY_LOCATED')
-    }
+    """Return the current in-memory answer map."""
+    return _current_answer_map
 
 
 def perform_action(driver, answer: str) -> bool:

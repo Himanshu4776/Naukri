@@ -9,7 +9,7 @@ import threading
 import json
 import queue
 import os
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from pathlib import Path
 
 from app.models.schemas import (
@@ -19,9 +19,17 @@ from app.models.schemas import (
     NaukriCredentialsRequest,
     NaukriCredentialsResponse,
 )
-from app.services.naukri_service import NaukriAutomationService
+from app.services.naukri_service import NaukriAutomationService, set_answer_map
 from app.auth import require_clerk_user, verify_ws_token
-from app.db import init_db, save_naukri_credentials, get_naukri_credentials, has_naukri_credentials
+from app.db import (
+    init_db,
+    save_naukri_credentials,
+    get_naukri_credentials,
+    has_naukri_credentials,
+    upsert_profile_answers,
+    transform_and_upsert_profile_answers,
+    get_profile_answers,
+)
 
 load_dotenv()  # Load environment variables from .env file
 
@@ -136,6 +144,43 @@ async def get_credentials(user=Depends(require_clerk_user)):
         return NaukriCredentialsResponse(has_credentials=False)
 
 
+@app.post("/api/profile-answers", response_model=dict)
+async def save_profile_answers(
+    answers: Dict[str, Any],
+    user=Depends(require_clerk_user)
+):
+    """Persist profile answers for the authenticated user."""
+    try:
+        clerk_id = user["clerk_id"]
+        record = transform_and_upsert_profile_answers(clerk_id, answers)
+        set_answer_map(record["answers"])
+        return {
+            "status": "success",
+            "clerk_id": record["clerk_id"],
+            "created_at": record["created_at"],
+            "updated_at": record["updated_at"],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save profile answers: {str(e)}")
+
+
+@app.get("/api/profile-answers", response_model=dict)
+async def fetch_profile_answers(user=Depends(require_clerk_user)):
+    """Return stored profile answers for the authenticated user."""
+    try:
+        clerk_id = user["clerk_id"]
+        record = get_profile_answers(clerk_id)
+        if not record:
+            return {"answers": {}, "clerk_id": clerk_id}
+        set_answer_map(record["answers"])
+        return {
+            "clerk_id": record["clerk_id"],
+            "answers": record["answers"],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch profile answers: {str(e)}")
+
+
 @app.post("/api/login", response_model=dict)
 async def login(user=Depends(require_clerk_user)):
     """Login to Naukri.com using user's saved credentials."""
@@ -230,6 +275,10 @@ def run_automation(request: StartApplicationRequest, clerk_id: str):
 
         # Reset stop flag
         stop_flag.clear()
+
+        # Load profile answers for this user into the automation service
+        profile_record = get_profile_answers(clerk_id)
+        set_answer_map(profile_record["answers"] if profile_record else {})
 
         # Get user's Naukri credentials
         creds = get_naukri_credentials(clerk_id)
